@@ -66,15 +66,27 @@ def _check_window(window: int) -> None:
 # NB: the draft's ABNF names this "base64url" but lists "+" "/" "=" -- see
 # FINDINGS-sig.md S2. We implement the normative Section 3.2 encoding (unpadded
 # standard Base64), and validate against that.
-_RE_SIG_B64 = re.compile(r"^[A-Za-z0-9+/]{86}$")
+_RE_SIG_B64 = re.compile(r"[A-Za-z0-9+/]{86}")
 
 # Header tag productions (Section 2.2 ABNF).
-_RE_DOMAIN = re.compile(r"^(?:[A-Za-z][A-Za-z0-9-]*)(?:\.[A-Za-z][A-Za-z0-9-]*)*$")
-_RE_SELECTOR = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")   # ABNF: selector = ALPHA *(...)
-_RE_TIMESTAMP = re.compile(r"^[0-9]+$")
-# ABNF: nonce = 1*16HEXDIG. RFC 5234 HEXDIG is UPPERCASE A-F, but the prose says
-# lowercase -- see FINDINGS-sig.md S7. We accept either case here and flag it.
-_RE_NONCE = re.compile(r"^[0-9A-Fa-f]{1,16}$")
+# These are applied with fullmatch(): "$" would also accept a trailing newline.
+#
+# ldh-label: 1 to 63 alphanumerics and hyphens, no leading or trailing hyphen,
+# a leading digit is allowed ("42agents"). A domain label may also be
+# underscore-scoped (RFC 8552).
+_LDH_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_LABEL = rf"(?:{_LDH_LABEL}|_[A-Za-z0-9-]{{0,61}}[A-Za-z0-9])"
+_RE_DOMAIN = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+_RE_SELECTOR = re.compile(_LDH_LABEL)
+_MAX_DOMAIN_LENGTH = 253
+# t: canonical decimal, 1 to 20 digits, no leading zeros. The bound also keeps
+# int() away from strings long enough to make it raise.
+_RE_TIMESTAMP = re.compile(r"0|[1-9][0-9]{0,19}")
+# n: 8 to 32 LOWERCASE hex characters (Section 2.3: uppercase MUST NOT be used).
+# This is a security check, not a style rule. The signing input lowercases n, so
+# if uppercase were accepted the same signature would verify under several
+# spellings of one nonce, and each spelling would look new to the replay cache.
+_RE_NONCE = re.compile(r"[0-9a-f]{8,32}")
 
 
 # ---------------------------------------------------------------------------
@@ -192,21 +204,28 @@ def parse_header(header_value: str) -> ParsedHeader:
             ph.diagnostics.append(f"field {field_text!r} is not a tag=value pair")
             continue
         k, _, v = field_text.partition("=")
-        ph.tags[k.strip().lower()] = v
+        k = k.strip(" \t").lower()
+        if k in ph.tags:
+            ph.diagnostics.append(f"duplicate tag {k!r}")
+            continue
+        ph.tags[k] = v
 
     for req in REQUIRED_TAGS:
         if req not in ph.tags:
             ph.diagnostics.append(f"missing required tag {req!r}")
 
-    if "d" in ph.tags and not _RE_DOMAIN.match(ph.tags["d"]):
+    if "d" in ph.tags and not (
+        len(ph.tags["d"]) <= _MAX_DOMAIN_LENGTH
+        and _RE_DOMAIN.fullmatch(ph.tags["d"])
+    ):
         ph.diagnostics.append(f"d= {ph.tags['d']!r} is not a valid domain-name")
-    if "s" in ph.tags and not _RE_SELECTOR.match(ph.tags["s"]):
+    if "s" in ph.tags and not _RE_SELECTOR.fullmatch(ph.tags["s"]):
         ph.diagnostics.append(f"s= {ph.tags['s']!r} is not a valid selector")
-    if "t" in ph.tags and not _RE_TIMESTAMP.match(ph.tags["t"]):
-        ph.diagnostics.append(f"t= {ph.tags['t']!r} is not 1*DIGIT")
-    if "n" in ph.tags and not _RE_NONCE.match(ph.tags["n"]):
-        ph.diagnostics.append(f"n= {ph.tags['n']!r} is not 1-16 HEXDIG")
-    if "sig" in ph.tags and not _RE_SIG_B64.match(ph.tags["sig"]):
+    if "t" in ph.tags and not _RE_TIMESTAMP.fullmatch(ph.tags["t"]):
+        ph.diagnostics.append(f"t= {ph.tags['t'][:32]!r} is not a canonical decimal of 1-20 digits")
+    if "n" in ph.tags and not _RE_NONCE.fullmatch(ph.tags["n"]):
+        ph.diagnostics.append(f"n= {ph.tags['n'][:40]!r} is not 8-32 lowercase hex characters")
+    if "sig" in ph.tags and not _RE_SIG_B64.fullmatch(ph.tags["sig"]):
         ph.diagnostics.append(
             f"sig= is not 86 unpadded Base64 chars (got {len(ph.tags['sig'])})"
         )

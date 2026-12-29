@@ -185,6 +185,11 @@ class DnsPythonResolver:
     def txt(self, name: str) -> TxtLookup:
         import dns.resolver  # lazy
 
+        # Names can come from a request header or from an include= tag. One that
+        # DNS cannot represent cannot exist: "no record", never an exception.
+        if not _is_representable(name):
+            return TxtLookup(LookupStatus.EMPTY)
+
         try:
             answer = self._resolver.resolve(
                 name, "TXT", lifetime=self._lifetime
@@ -193,13 +198,22 @@ class DnsPythonResolver:
             return TxtLookup(LookupStatus.EMPTY)
         except dns.resolver.NoAnswer:
             return TxtLookup(LookupStatus.EMPTY)
-        except (dns.resolver.Timeout, dns.resolver.NoNameservers) as exc:
+        except Exception as exc:
+            # Timeout, NoNameservers, and anything unexpected from the transport:
+            # a lookup that did not complete is a temporary failure.
             return TxtLookup(classify_dns_exception(exc))
 
         records = tuple(_rdata_to_record(rdata) for rdata in answer)
         if not records:
             return TxtLookup(LookupStatus.EMPTY)
         return TxtLookup(LookupStatus.FOUND, records)
+
+
+def _is_representable(name: str) -> bool:
+    """True iff `name` fits the RFC 1035 limits (63 per label, 253 in total)."""
+    name = name[:-1] if name.endswith(".") else name
+    return len(name) <= 253 and name.isascii() and all(
+        1 <= len(label) <= 63 for label in name.split("."))
 
 
 def _rdata_to_record(rdata: object) -> str:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apertoid"
-version = "0.2.0"
+version = "0.2.1"
 description = "ApertoID reference implementation: DNS record parsing, HTTP request signing, and end-to-end agent verification for draft-ferro-dnsop-apertoid and draft-ferro-httpbis-apertoid-sig"
 readme = "README.md"
 requires-python = ">=3.9"

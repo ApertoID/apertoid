@@ -128,7 +128,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 rec = parse_record(
     "v=APERTOID1; url=https://agent.example.com/mcp; "
     "k=ed25519; pk=2TmyMjizLUEeS0F9GJvGedF4syZFYvrWl+oFHv56VSY; "
-    "type=ai; exp=1759276800"
+    "type=ai; exp=4102444800"
 )
 print(rec.record_type)   # RecordType.AGENT
 print(rec.is_valid)      # True

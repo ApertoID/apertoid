@@ -73,7 +73,13 @@ _RE_SIG = re.compile(rf"^{_BASE64CHAR}{{86}}$")
 # ldh-label is alnum-first -- a leading digit is allowed, matching the Section
 # 7.1 prose ("alphanumeric") and the -sig draft's identical ldh-label; the
 # post-review cross-draft fix so "42domains.example" parses in both drafts.)
-_RE_LABEL = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9-]*|_[A-Za-z0-9-]+)$")
+# Length (1 to 63 per label, 253 in total) and the no-trailing-hyphen rule are
+# RFC 1035 limits: a longer name cannot be looked up at all.
+_RE_LABEL = re.compile(
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"|_[A-Za-z0-9-]{0,61}[A-Za-z0-9])"
+)
+_MAX_DOMAIN_LENGTH = 253
 
 # URI-CHAR (Section 5.1), corrected per FINDINGS F7 (add "%") and F3 (drop ";").
 # ";" is the reserved tag separator and MUST be percent-encoded (%3B) in a URL.
@@ -189,7 +195,9 @@ def validate_selector(selector: str) -> Optional[Diagnostic]:
 def _is_domain_name(value: str) -> bool:
     """Check a value against the ABNF `domain-name` production (Section 5.1)."""
     parts = value.split(".")
-    return all(_RE_LABEL.match(p) for p in parts) and len(parts) >= 1
+    return len(value) <= _MAX_DOMAIN_LENGTH and all(
+        _RE_LABEL.fullmatch(p) for p in parts
+    )
 
 
 # ---------------------------------------------------------------------------

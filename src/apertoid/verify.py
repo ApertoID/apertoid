@@ -190,7 +190,13 @@ def _is_expired(rec: ParsedRecord, now: int) -> bool:
     exp = rec.get("exp")
     if exp is None:
         return False
-    return now > int(exp)
+    # The draft sets no upper bound on the number of digits, and int() raises on
+    # very long strings. A value of more than 20 digits is far in the future for
+    # any clock, so it has not passed.
+    digits = exp.lstrip("0") or "0"
+    if len(digits) > 20:
+        return False
+    return now > int(digits)
 
 
 # ---------------------------------------------------------------------------
@@ -637,14 +643,8 @@ def verify_request(
     cache ONLY after the signature verifies. An unauthenticated request still
     never mutates verifier state.
 
-    A consequence of the reorder: Section 4's "malformed" (step 2) is also moved
-    after DNS for the common case. Only a header MISSING d= or s= is caught up
-    front (it cannot be routed to a DNS name); a header that is malformed for a
-    non-routing reason -- e.g. missing sig=, or a badly-formed t=/n= -- but whose
-    d=/s= are present is sent through DNS FIRST, so if the domain fails DNS
-    (none/temperror/etc.) the DNS result is returned and "malformed" is never
-    reached. The request is unauthorized under either verdict; the reorder only
-    changes which reason is reported.
+    Section 4's "malformed" (step 2) is NOT reordered: the header is fully
+    validated before any DNS lookup.
 
     Raises ValueError if window is outside the Section 5 range [60, 600]. This is
     checked up front (via the same sig._check_window used by sig.verify) so a
@@ -653,13 +653,11 @@ def verify_request(
     """
     sig._check_window(window)
 
-    # Parse the header enough to get d= and s= for the DNS lookup. sig.verify
-    # re-parses and fully validates the header (it is the source of truth for
-    # "malformed"); here we only need the routing tags. If the header is
-    # unparseable or missing d/s, hand off to sig.verify to produce the
-    # canonical "malformed" result rather than guessing.
+    # Section 4 step 2 comes first: a malformed header never reaches the DNS
+    # layer, so names taken from an unvalidated header are never looked up.
+    # sig.verify re-parses the header and produces the canonical "malformed".
     ph = sig.parse_header(header_value)
-    if "d" not in ph.tags or "s" not in ph.tags:
+    if not ph.is_valid:
         result = sig.verify(
             header_value, _NULL_PUBKEY, method, target, body,
             current_time=current_time, window=window, seen_nonces=seen_nonces,
@@ -731,6 +729,6 @@ def verify_request(
 
 
 # A syntactically-valid but useless key, used only to let sig.verify produce the
-# canonical "malformed" result for a header missing d=/s= (it never reaches the
-# crypto step in that case, because parse_header fails first).
+# canonical "malformed" result (it never reaches the crypto step in that case,
+# because parse_header fails first).
 _NULL_PUBKEY = Ed25519PublicKey.from_public_bytes(b"\x00" * 32)
